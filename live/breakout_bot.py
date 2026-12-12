@@ -565,6 +565,37 @@ def load_env():
                     os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+# Noms acceptés pour les clés futures : le premier est le nom officiel, les autres sont des variantes
+# rencontrées dans des .env écrits à la main (12/12/2026 : bot arrêté faute de reconnaître ces noms).
+FUT_KEY_NAMES = ("KRAKEN_FUT_KEY", "KRAKEN_FUT_API_KEY", "KRAKEN_FUTURE_API_KEY", "KRAKEN_FUTURES_API_KEY")
+FUT_SECRET_NAMES = ("KRAKEN_FUT_SECRET", "KRAKEN_FUT_API_SECRET", "KRAKEN_FUTURE_API_SECRET", "KRAKEN_FUTURES_API_SECRET")
+
+
+def env_first(names):
+    """(nom, valeur) de la première variable non vide parmi names, sinon (None, "")."""
+    for n in names:
+        v = os.environ.get(n, "").strip()
+        if v:
+            return n, v
+    return None, ""
+
+
+def futures_keys():
+    """Clés futures : variables futures (noms ou variantes), à défaut la clé spot (avec avertissement)."""
+    kn, key = env_first(FUT_KEY_NAMES)
+    sn, secret = env_first(FUT_SECRET_NAMES)
+    if key and secret:
+        if kn != FUT_KEY_NAMES[0] or sn != FUT_SECRET_NAMES[0]:
+            log.warning("clés futures lues sous %s / %s : renommer en %s / %s dans live/.env",
+                        kn, sn, FUT_KEY_NAMES[0], FUT_SECRET_NAMES[0])
+        return key, secret
+    key, secret = os.environ.get("KRAKEN_API_KEY", ""), os.environ.get("KRAKEN_API_SECRET", "")
+    if key and secret:
+        log.warning("aucune clé futures (%s / %s) : essai avec la clé spot KRAKEN_API_KEY, "
+                    "généralement refusée par Kraken Futures", FUT_KEY_NAMES[0], FUT_SECRET_NAMES[0])
+    return key, secret
+
+
 def setup_logging(mode, verbose):
     (HERE / "run").mkdir(exist_ok=True)
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%Y-%m-%d %H:%M:%S")
@@ -908,8 +939,7 @@ def main(argv=None):
     fut = None
     if a.exchange == "futures" or a.fut_check or a.fut_test_trade:
         from kraken_futures import KrakenFutures, FuturesMarket, FuturesBroker
-        fut = KrakenFutures(os.environ.get("KRAKEN_FUT_KEY") or os.environ.get("KRAKEN_API_KEY", ""),
-                            os.environ.get("KRAKEN_FUT_SECRET") or os.environ.get("KRAKEN_API_SECRET", ""), ssl_ctx=SSL_CTX)
+        fut = KrakenFutures(*futures_keys(), ssl_ctx=SSL_CTX)
         if a.fut_check:
             return fut_check(fut, cfg)
         if a.fut_test_trade:

@@ -65,6 +65,13 @@ tail -f run/bot_live.log
 
 Le bot lit `KRAKEN_API_KEY` et `KRAKEN_API_SECRET` dans l'environnement, puis dans `live/.env`, puis dans `../.env`.
 
+> ⚠️ **`live/.env` contient tout** : clés spot, clés futures et réglages SMTP du rapport quotidien.
+> Partir de `.env.example` (`cp .env.example .env`) et **toujours compléter le fichier, jamais le remplacer**.
+> Le service lancé au démarrage du Mac ne voit que ce fichier : une clé exportée dans le terminal fonctionne
+> tant que le bot tourne, puis disparaît au premier redémarrage (panne du 11/12/2026).
+> Le bot ne relit `.env` qu'au démarrage : après une modification,
+> `launchctl kickstart -k gui/$(id -u)/com.bruno.breakoutbot.live`.
+
 Créer une clé **dédiée** au bot sur Kraken avec uniquement :
 - Query Funds
 - Query Open Orders & Trades / Query Closed Orders & Trades
@@ -110,8 +117,10 @@ pkill -f breakout_bot.py        # arrêter les instances lancées à la main
   redémarre en cas de plantage, et empêche la mise en veille (`caffeinate -i`) tant qu'il tourne.
 - Pour un démarrage au boot sans intervention : activer l'ouverture de session automatique
   (Réglages système → Utilisateurs et groupes) et, sur un portable, laisser l'écran se mettre en veille mais pas le Mac.
-- Le service utilise le Python du terminal où l'installation est lancée (il doit avoir `certifi`) ;
-  forcer un autre Python : `PYTHON=/chemin/python ./install_service.sh`.
+- Le service utilise le Python du venv `live/venv` s'il existe, sinon celui du terminal ; il doit avoir un `certifi`
+  utilisable (vérifié à l'installation). Forcer un autre Python : `PYTHON=/chemin/python ./install_service.sh`.
+- Avant d'installer le live, le script vérifie que les clés sont dans `live/.env` et lance le test des clés
+  **sans les variables du terminal** (comme au démarrage du Mac) ; en cas d'échec, l'erreur est affichée.
 - Modifier les options : éditer la ligne `ProgramArguments` du .plist, ou relancer l'installation après avoir changé les valeurs par défaut du bot.
 
 ## Pourquoi le journalier (20/11/2026)
@@ -133,7 +142,10 @@ Module `kraken_futures.py`. Contrats : PF_XBTUSD, PF_SOLUSD, PF_XRPUSD (les pair
 Levier x1 strict (taille ≤ marge disponible, préférence de levier max 1 envoyée à Kraken), long uniquement,
 stop `stp` **reduceOnly** chez Kraken, remonté par `editorder` (pas d'instant sans stop).
 
-Clé API : `KRAKEN_FUT_KEY` / `KRAKEN_FUT_SECRET` dans `live/.env` (à défaut, la clé spot est essayée).
+Clé API : `KRAKEN_FUT_KEY` / `KRAKEN_FUT_SECRET` dans `live/.env`. Les variantes `KRAKEN_FUT_API_KEY`,
+`KRAKEN_FUTURE_API_KEY`, `KRAKEN_FUTURES_API_KEY` (et `_SECRET`) sont acceptées avec un avertissement dans le log.
+À défaut, la clé spot est essayée, mais Kraken Futures la refuse en général (`authenticationError`) :
+il faut une clé créée dans l'interface Futures.
 
 ```bash
 python3 breakout_bot.py --fut-check                       # contrats, prix, clé, marge, positions
@@ -161,3 +173,11 @@ dégradent le résultat depuis 2023). Backtest 4h 30/10, risque 5 %, x3, frais 0
 sans filtre BTC ×44/×3,2, SOL ×6,5/×8,3, XRP ×24/×4,0 ; EMA 200 BTC ×63/×4,9, SOL ×7,2/×9,6, XRP ×23,5/×4,8,
 perte max BTC −61 % → −41 %. Résultat stable entre EMA 150 et 200.
 Service : BOT_ARGS="--exchange futures --tf 240 --entry 30 --exit 10 --leverage 3 --trend-ema 200" ./install_service.sh
+
+## Rapport quotidien (mail)
+
+`report_scheduler.py` lance `send_daily_report.py` chaque jour à 08:00 UTC (réglages SMTP dans `live/.env`).
+Le rapport lit le journal le plus récent `run/bot_*live*.log` et le `state_*.json` correspondant, et signale
+une **panne** (bloc 🚨 ALERTE et objet du mail « 🚨 PANNE ») si :
+- des erreurs CRITICAL/ERROR suivent le dernier cycle réussi (ligne `Capital … | positions …`) ;
+- le cycle annoncé (`prochain cycle …Z`) n'a pas eu lieu plus de `REPORT_SILENCE_GRACE_MIN` minutes (30) après l'heure prévue.
